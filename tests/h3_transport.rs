@@ -23,6 +23,9 @@ use tokio_stream::wrappers::ReceiverStream;
 
 const TEST_DEADLINE: Duration = Duration::from_secs(5);
 
+#[cfg(feature = "forked-webtransport")]
+mod forked_webtransport;
+
 struct TestServer {
     addr: SocketAddr,
     certificate: rustls::pki_types::CertificateDer<'static>,

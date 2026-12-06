@@ -10,6 +10,17 @@ use crate::BoxError;
 pub use fork_h3 as h3;
 /// The Quinn adapter for this module's HTTP/3 implementation.
 pub use fork_h3_quinn as h3_quinn;
+/// The WebTransport implementation used by the forked connection driver.
+#[cfg(feature = "forked-webtransport")]
+pub use fork_h3_webtransport as h3_webtransport;
+
+#[cfg(feature = "forked-webtransport")]
+mod webtransport;
+#[cfg(feature = "forked-webtransport")]
+pub use webtransport::{
+    WebTransportSession, WebTransportStream, WebTransportUpgrade, WebTransportUpgradeError,
+    serve_webtransport_connection_with_axum,
+};
 
 use self::h3 as h3_backend;
 

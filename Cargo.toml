@@ -14,6 +14,7 @@ categories = ["network-programming", "web-programming::http-server"]
 [features]
 default = []
 forked = ["dep:fork-h3", "dep:fork-h3-quinn"]
+forked-webtransport = ["forked", "dep:fork-h3-webtransport", "fork-h3-quinn/datagram", "tokio/sync"]
 webtransport = ["dep:h3-webtransport", "h3-quinn/datagram"]
 
 [dependencies]
@@ -27,6 +28,7 @@ h3-quinn = "0.0.10"
 h3-webtransport = { version = "0.1.2", optional = true }
 fork-h3 = { package = "h3-forked", version = "0.0.5", optional = true }
 fork-h3-quinn = { package = "h3-quinn-forked", version = "0.0.5", optional = true }
+fork-h3-webtransport = { package = "h3-webtransport-forked", version = "0.0.5", optional = true }
 http-body-util = "0.1"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt"] }

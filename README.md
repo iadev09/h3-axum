@@ -81,6 +81,56 @@ async fn serve(
 
 For a single forked request resolver, use `forked::serve_h3_with_axum`.
 
+## WebTransport with the `forked-webtransport` feature
+
+The `forked-webtransport` feature includes `forked` and uses the
+[fork's independent WebTransport sessions](https://github.com/iadev09/h3/tree/forked).
+The connection driver routes HTTP/3 requests and multiple WebTransport
+sessions through the same Axum router. Each `forked::WebTransportUpgrade`
+gives the handler ownership of its own session.
+
+```toml
+h3-axum = { version = "0.4", features = ["forked-webtransport"] }
+```
+
+Enable WebTransport, extended CONNECT, and datagrams on the forked H3 server
+builder and set its advertised session limit. Pass the resulting connection to
+`forked::serve_webtransport_connection_with_axum` with a positive per-session
+queue capacity.
+
+```rust
+use std::num::NonZeroUsize;
+
+use axum::{Router, routing::any};
+use h3_axum::forked::{self, WebTransportUpgrade, h3, h3_quinn};
+
+async fn serve(conn: h3_quinn::quinn::Connection) -> Result<(), h3_axum::BoxError> {
+    let app = Router::new().route(
+        "/session",
+        any(|upgrade: WebTransportUpgrade| async move {
+            if let Ok(session) = upgrade.accept().await {
+                let _ = session.closed().await;
+            }
+        }),
+    );
+    let connection = h3::server::builder()
+        .enable_webtransport(true)
+        .enable_extended_connect(true)
+        .enable_datagram(true)
+        .max_webtransport_sessions(2)
+        .build(h3_quinn::Connection::new(conn))
+        .await?;
+    forked::serve_webtransport_connection_with_axum(app, connection, NonZeroUsize::new(8).unwrap())
+        .await
+}
+```
+
+Use `session.accept_stream()` and `session.read_datagram()` for incoming work.
+The session also exposes the fork's native outgoing streams, datagram sending,
+close capsules, and stream error mapping. A full stream queue rejects the
+incoming stream, and a full datagram queue drops the incoming datagram.
+Upstream WebTransport continues to use the crate-root API.
+
 ## WebTransport
 
 WebTransport is opt-in because it adds the `h3-webtransport` and H3 datagram
