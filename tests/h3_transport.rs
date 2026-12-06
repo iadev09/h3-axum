@@ -35,32 +35,7 @@ impl TestServer {
     }
 
     async fn spawn_with_connection_driver(app: Router, connection_driver: bool) -> Self {
-        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-
-        let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()])
-            .expect("generate test certificate");
-        let certificate = rustls::pki_types::CertificateDer::from(certified.cert);
-        let key =
-            rustls::pki_types::PrivateKeyDer::Pkcs8(certified.key_pair.serialize_der().into());
-
-        let mut tls = rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![certificate.clone()], key)
-            .expect("configure test TLS");
-        tls.alpn_protocols = vec![b"h3".to_vec()];
-
-        let server_config = quinn::ServerConfig::with_crypto(Arc::new(
-            quinn::crypto::rustls::QuicServerConfig::try_from(tls)
-                .expect("configure test QUIC TLS"),
-        ));
-        let endpoint =
-            quinn::Endpoint::server(server_config, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-                .expect("bind test endpoint");
-        let addr = endpoint.local_addr().expect("read test address");
-
-        let task = tokio::spawn(async move {
-            let incoming = endpoint.accept().await.expect("accept QUIC connection");
-            let connection = incoming.await.expect("complete QUIC handshake");
+        Self::with_quinn_connection(move |connection| async move {
             #[cfg(feature = "webtransport")]
             let builder = {
                 let mut builder = h3::server::builder();
@@ -97,6 +72,41 @@ impl TestServer {
                         .expect("serve Axum request");
                 });
             }
+        })
+    }
+
+    fn with_quinn_connection<F, Fut>(serve: F) -> Self
+    where
+        F: FnOnce(quinn::Connection) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()])
+            .expect("generate test certificate");
+        let certificate = rustls::pki_types::CertificateDer::from(certified.cert);
+        let key =
+            rustls::pki_types::PrivateKeyDer::Pkcs8(certified.key_pair.serialize_der().into());
+
+        let mut tls = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(vec![certificate.clone()], key)
+            .expect("configure test TLS");
+        tls.alpn_protocols = vec![b"h3".to_vec()];
+
+        let server_config = quinn::ServerConfig::with_crypto(Arc::new(
+            quinn::crypto::rustls::QuicServerConfig::try_from(tls)
+                .expect("configure test QUIC TLS"),
+        ));
+        let endpoint =
+            quinn::Endpoint::server(server_config, SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+                .expect("bind test endpoint");
+        let addr = endpoint.local_addr().expect("read test address");
+
+        let task = tokio::spawn(async move {
+            let incoming = endpoint.accept().await.expect("accept QUIC connection");
+            let connection = incoming.await.expect("complete QUIC handshake");
+            serve(connection).await;
         });
 
         Self {
@@ -124,6 +134,23 @@ impl TestServer {
         h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
         tokio::task::JoinHandle<()>,
     ) {
+        let (endpoint, connection) = self.connect_quinn().await;
+        let mut builder = h3::client::builder();
+        if extended_connect {
+            builder.enable_datagram(true).enable_extended_connect(true);
+        }
+        let (mut driver, sender) = builder
+            .build(h3_quinn::Connection::new(connection))
+            .await
+            .expect("build H3 client");
+        let driver = tokio::spawn(async move {
+            let _ = poll_fn(|cx| driver.poll_close(cx)).await;
+        });
+
+        (endpoint, sender, driver)
+    }
+
+    async fn connect_quinn(&self) -> (quinn::Endpoint, quinn::Connection) {
         let mut roots = rustls::RootCertStore::empty();
         roots
             .add(self.certificate.clone())
@@ -147,20 +174,70 @@ impl TestServer {
             .expect("start QUIC connection")
             .await
             .expect("complete QUIC connection");
-        let mut builder = h3::client::builder();
-        if extended_connect {
-            builder.enable_datagram(true).enable_extended_connect(true);
-        }
-        let (mut driver, sender) = builder
-            .build(h3_quinn::Connection::new(connection))
-            .await
-            .expect("build H3 client");
-        let driver = tokio::spawn(async move {
-            let _ = poll_fn(|cx| driver.poll_close(cx)).await;
-        });
-
-        (endpoint, sender, driver)
+        (endpoint, connection)
     }
+}
+
+#[cfg(feature = "forked")]
+#[tokio::test]
+async fn forked_connection_serves_streaming_requests() {
+    use h3_axum::forked::{self, h3, h3_quinn};
+
+    tokio::time::timeout(TEST_DEADLINE, async {
+        let app = Router::new()
+            .route("/ready", get(|| async { "ready" }))
+            .route(
+                "/first-chunk",
+                post(|mut request: Request| async move {
+                    request
+                        .body_mut()
+                        .frame()
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .into_data()
+                        .unwrap()
+                }),
+            );
+        let mut server = TestServer::with_quinn_connection(move |connection| async move {
+            let connection = h3::server::builder()
+                .build(h3_quinn::Connection::new(connection))
+                .await
+                .expect("build forked H3 server connection");
+            forked::serve_h3_connection_with_axum(app, connection)
+                .await
+                .expect("serve forked H3 connection");
+        });
+        let (_endpoint, connection) = server.connect_quinn().await;
+        let (mut driver, mut sender) = h3::client::new(h3_quinn::Connection::new(connection))
+            .await
+            .expect("build forked H3 client");
+        let driver = tokio::spawn(async move { poll_fn(|cx| driver.poll_close(cx)).await });
+
+        let request = http::Request::post("https://localhost/first-chunk")
+            .body(())
+            .unwrap();
+        let mut post = sender.send_request(request).await.unwrap();
+        post.send_data(Bytes::from_static(b"first")).await.unwrap();
+        assert_eq!(post.recv_response().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(post.recv_data().await.unwrap().unwrap().chunk(), b"first");
+
+        let request = http::Request::get("https://localhost/ready")
+            .body(())
+            .unwrap();
+        let mut get = sender.send_request(request).await.unwrap();
+        get.finish().await.unwrap();
+        assert_eq!(get.recv_response().await.unwrap().status(), StatusCode::OK);
+        assert_eq!(get.recv_data().await.unwrap().unwrap().chunk(), b"ready");
+
+        // The handler answered without reading the rest of the request.
+        drop(post);
+        drop(sender);
+        (&mut server.task).await.expect("forked server task joins");
+        driver.await.expect("forked client task joins");
+    })
+    .await
+    .expect("forked HTTP/3 test reached its declared deadline");
 }
 
 #[cfg(feature = "webtransport")]

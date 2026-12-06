@@ -1,6 +1,6 @@
 [package]
 name = "h3-axum"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 authors = [
     "iadev09 <166385752+iadev09@users.noreply.github.com>",
@@ -13,6 +13,7 @@ categories = ["network-programming", "web-programming::http-server"]
 
 [features]
 default = []
+forked = ["dep:fork-h3", "dep:fork-h3-quinn"]
 webtransport = ["dep:h3-webtransport", "h3-quinn/datagram"]
 
 [dependencies]
@@ -24,6 +25,8 @@ tower = { version = "0.5.2", features = ["util"] }
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
 h3-webtransport = { version = "0.1.2", optional = true }
+fork-h3 = { package = "h3-forked", version = "0.0.5", optional = true }
+fork-h3-quinn = { package = "h3-quinn-forked", version = "0.0.5", optional = true }
 http-body-util = "0.1"
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt"] }

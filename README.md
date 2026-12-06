@@ -47,6 +47,40 @@ Connection acceptance, TLS and QUIC configuration, task ownership, graceful
 shutdown, and application policy remain with the caller. In particular,
 applications decide whether a request is safe to process as 0-RTT data.
 
+## HTTP/3 with the `forked` feature
+
+The `0.4.0` development release adds an opt-in HTTP/3 adapter for the
+[h3-forked 0.0.5 family](https://crates.io/crates/h3-forked/0.0.5). The fork
+includes receive buffer limits, field validation, and stream handling fixes.
+The crate-root API continues to use upstream `h3` types. The forked adapter
+uses the types exported by `h3_axum::forked`, and the existing `webtransport`
+feature serves WebTransport through the upstream API.
+
+Once `0.4.0` is available, enable the feature explicitly.
+
+```toml
+h3-axum = { version = "0.4", features = ["forked"] }
+```
+
+Pass the same Axum router and an accepted Quinn connection to the forked
+adapter. The application owns the listener and TLS configuration.
+
+```rust
+use h3_axum::forked::{self, h3, h3_quinn};
+
+async fn serve(
+    app: axum::Router,
+    conn: h3_quinn::quinn::Connection,
+) -> Result<(), h3_axum::BoxError> {
+    let h3_conn = h3::server::builder()
+        .build(h3_quinn::Connection::new(conn))
+        .await?;
+    forked::serve_h3_connection_with_axum(app, h3_conn).await
+}
+```
+
+For a single forked request resolver, use `forked::serve_h3_with_axum`.
+
 ## WebTransport
 
 WebTransport is opt-in because it adds the `h3-webtransport` and H3 datagram
