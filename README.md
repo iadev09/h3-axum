@@ -49,14 +49,14 @@ applications decide whether a request is safe to process as 0-RTT data.
 
 ## HTTP/3 with the `forked` feature
 
-The `0.4.0` development release adds an opt-in HTTP/3 adapter for the
+Version `0.4.0` adds an opt-in HTTP/3 adapter for the
 [h3-forked 0.0.5 family](https://crates.io/crates/h3-forked/0.0.5). The fork
 includes receive buffer limits, field validation, and stream handling fixes.
 The crate-root API continues to use upstream `h3` types. The forked adapter
 uses the types exported by `h3_axum::forked`, and the existing `webtransport`
 feature serves WebTransport through the upstream API.
 
-Once `0.4.0` is available, enable the feature explicitly.
+Enable the feature explicitly.
 
 ```toml
 h3-axum = { version = "0.4", features = ["forked"] }
@@ -137,7 +137,7 @@ WebTransport is opt-in because it adds the `h3-webtransport` and H3 datagram
 dependencies:
 
 ```toml
-h3-axum = { version = "0.3", features = ["webtransport"] }
+h3-axum = { version = "0.4", features = ["webtransport"] }
 ```
 
 The connection driver recognizes a WebTransport extended CONNECT request and
